@@ -64,6 +64,11 @@ section.card h2{font-size:16px;margin:0 0 8px}
 .link b{font-weight:600}
 .link span{color:var(--muted);font-size:13px}
 .link .go{color:var(--now);font-weight:600;font-size:13px;white-space:nowrap}
+/* Photos: representative image per sight, loaded from Wikipedia at view time */
+.ph{display:block;width:100%;max-width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;margin:8px 0 2px;background:var(--chip)}
+.ph[hidden]{display:none!important}
+.phc{font-size:11px;color:var(--muted);text-decoration:none}
+.phc[hidden]{display:none!important}
 @media (prefers-reduced-motion:no-preference){.stop{transition:background .2s}}
 /* Responsive: keep iOS from inflating text in landscape, bigger tap targets on touch screens */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
@@ -190,6 +195,35 @@ function jstNow(){
 }
 const toMin=t=>/^\d\d:\d\d$/.test(t)?(+t.slice(0,2))*60+(+t.slice(3)):null;
 
+
+// Representative photos: Japanese Wikipedia article per sight (restaurants have none; use "지도·사진")
+const WIKI={"간사이공항 도착":"関西国際空港","기요미즈데라":"清水寺","니넨자카·산넨자카":"産寧坂","고다이지":"高台寺",
+ "후시미 이나리 신사":"伏見稲荷大社","요쓰쓰지":"伏見稲荷大社","도후쿠지":"東福寺","겟케이칸 오쿠라 기념관":"月桂冠大倉記念館",
+ "대나무숲":"嵯峨野","덴류지":"天龍寺","오코치 산장 정원":"大河内山荘","도게쓰교":"渡月橋","우즈마사 영화마을":"東映太秦映画村",
+ "한큐 우메다 본점":"阪急百貨店","신사이바시스지":"心斎橋筋商店街","아메리카무라":"アメリカ村","쿠시카츠 잇토쿠":"新世界 (大阪)",
+ "도톤보리 · 호젠지 요코초":"道頓堀","구로몬 시장":"黒門市場","덴덴타운":"でんでんタウン","하루카 → 교토역":"はるか (列車)","라피트 → 간사이공항":"ラピート"};
+const PHOTO={};
+async function loadPhotos(day){
+  const want=[...new Set(day.stops.map(s=>WIKI[s[1]]).filter(t=>t&&!(t in PHOTO)))];
+  if(want.length){
+    try{
+      const u="https://ja.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&prop=pageimages&piprop=thumbnail&pithumbsize=800&titles="+encodeURIComponent(want.join("|"));
+      const j=await (await fetch(u)).json(); const q=j.query||{};
+      const back={}; want.forEach(t=>back[t]=t);
+      (q.normalized||[]).forEach(n=>{for(const k in back)if(back[k]===n.from)back[k]=n.to;});
+      (q.redirects||[]).forEach(r=>{for(const k in back)if(back[k]===r.from)back[k]=r.to;});
+      const byTitle={}; Object.values(q.pages||{}).forEach(pg=>{if(pg.thumbnail)byTitle[pg.title]={src:pg.thumbnail.source,page:pg.title};});
+      want.forEach(t=>PHOTO[t]=byTitle[back[t]]||null);
+    }catch(e){return;}
+  }
+  document.querySelectorAll("img.ph[data-w]").forEach(img=>{
+    const r=PHOTO[img.dataset.w]; if(!r)return;
+    if(img.getAttribute("src")!==r.src)img.src=r.src;
+    img.hidden=false;
+    const c=img.nextElementSibling; if(c&&c.classList.contains("phc")){c.href="https://ja.wikipedia.org/wiki/"+encodeURIComponent(r.page);c.hidden=false;}
+  });
+}
+
 function renderTabs(cur){
   const all=[...DAYS,TRANSIT];
   document.getElementById("tabs").innerHTML=all.map(d=>`<button class="tab" role="tab" id="tab-${d.id}" aria-selected="${d.id===cur}" style="--c:${d.c||"var(--now)"}" data-id="${d.id}">${esc(d.d)}<small>${esc(d.w)}</small></button>`).join("");
@@ -212,7 +246,7 @@ function renderDay(day){
     }
     const isNow=i===nowIdx, isNext=today&&i===nowIdx+1;
     const badge=isNow?'<span class="badge now">지금</span>':isNext?'<span class="badge">다음</span>':"";
-    return `<div class="stop${isNow?" now":""}"><div class="t">${esc(s[0])}</div><div style="min-width:0"><div class="n">${esc(s[1])}${badge}</div>${s[2]?`<div class="m">${esc(s[2])}</div>`:""}${acts?`<div class="acts">${acts}</div>`:""}</div></div>`;
+    return `<div class="stop${isNow?" now":""}"><div class="t">${esc(s[0])}</div><div style="min-width:0"><div class="n">${esc(s[1])}${badge}</div>${s[2]?`<div class="m">${esc(s[2])}</div>`:""}${WIKI[s[1]]?`<img class="ph" data-w="${esc(WIKI[s[1]])}" alt="${esc(s[1])} 사진" loading="lazy" hidden><a class="phc" target="_blank" rel="noopener" hidden>사진: 위키백과</a>`:""}${acts?`<div class="acts">${acts}</div>`:""}</div></div>`;
   }).join("");
   return `<div style="--c:${day.c}">
     <div class="dayhead"><span class="d">${esc(day.d)} ${esc(day.w)}</span><span class="a">${esc(day.area)}</span><span class="s">${esc(day.theme)}</span></div>
@@ -248,7 +282,7 @@ function renderTransit(){
   </section></div>`;
 }
 
-function show(){
+function show(keepScroll){
   let id=location.hash.replace("#","");
   if(!id||![...DAYS,TRANSIT].some(d=>d.id===id)){
     const n=jstNow().date; const d=DAYS.find(x=>x.date===n); id=d?d.id:DAYS[0].id;
@@ -256,12 +290,12 @@ function show(){
   renderTabs(id);
   const v=document.getElementById("view");
   if(id==="transit"){v.innerHTML=renderTransit();
-  } else v.innerHTML=renderDay(DAYS.find(d=>d.id===id));
-  window.scrollTo(0,0);
+  } else {const day=DAYS.find(d=>d.id===id); v.innerHTML=renderDay(day); loadPhotos(day);}
+  if(!keepScroll)window.scrollTo(0,0);
 }
-window.addEventListener("hashchange",show);
+window.addEventListener("hashchange",()=>show());
 show();
-setInterval(()=>{if(location.hash!=="#transit")show();},60000);
+setInterval(()=>{if(location.hash!=="#transit")show(true);},60000);
 </script>
 </body>
 </html>
